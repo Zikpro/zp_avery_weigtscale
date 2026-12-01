@@ -38,6 +38,9 @@ class WeightService {
 	                                  // immediately — it never waits on this timer at all.
 	static MAX_STABLE_POLLS = 15;    // Max polls before giving up on stability
 	static POLL_INTERVAL_MS = 500;   // Default interval for continuous polling
+	// Missed polls in a row before the scale counts as not answering (P0-6). One miss
+	// is normal for this scale; two mean the last weight can no longer be trusted.
+	static MISSES_BEFORE_NO_READING = 2;
 
 	// =========================================================================
 	// Construction
@@ -57,6 +60,7 @@ class WeightService {
 		this._buffer    = debugMode ? null : new SerialBuffer(parser.getFrameTerminator());
 		this._pollTimer = null;
 		this._connected = false;
+		this._missedPolls = 0;
 		this._ackWaiter = null; // set during ENQ→DC1 phase to intercept the ACK byte
 
 		// Bumped by disconnect() to invalidate any _pollOnce() already in flight.
@@ -255,6 +259,7 @@ class WeightService {
 	 */
 	startPolling() {
 		if (this._pollTimer !== null) return;
+		this._missedPolls = 0;
 
 		const interval = Number(this._config.read_interval) || WeightService.POLL_INTERVAL_MS;
 
@@ -263,6 +268,7 @@ class WeightService {
 
 			try {
 				const reading = await this.getWeight();
+				this._missedPolls = 0;
 				this._emit("scale:weight", reading);
 			} catch (err) {
 				const scaleErr = err instanceof ScaleError
@@ -280,7 +286,15 @@ class WeightService {
 				// polling this scale, so retry silently. Parse errors and an
 				// unsettled platform still reach the cashier as they did before.
 				if (scaleErr.code === ScaleErrorCode.READ_TIMEOUT) {
+					this._missedPolls += 1;
 					console.log(`[Scale POLL] recoverable miss (${scaleErr.code}) — silent retry`);
+					// The scale stopped answering: tell the till and the widget once,
+					// so they stop using the last weight (it may be stale).
+					if (this._missedPolls === WeightService.MISSES_BEFORE_NO_READING) {
+						this._emit("scale:error", new ScaleError(
+							ScaleErrorCode.READ_TIMEOUT, "No reading from the scale", scaleErr
+						));
+					}
 				} else {
 					this._emit("scale:error", scaleErr);
 				}

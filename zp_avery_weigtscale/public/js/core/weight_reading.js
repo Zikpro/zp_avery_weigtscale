@@ -34,6 +34,18 @@ class WeightReading {
 		return this._value > 0 && this._stable;
 	}
 
+	/**
+	 * How long a reading may be used for (P0-6). The scale is polled about every
+	 * second, so a reading older than this means the scale stopped answering and the
+	 * weight on the platform may have changed: it must not be charged.
+	 */
+	static MAX_AGE_MS = 2000;
+
+	/** True when the reading was taken within maxAgeMs of now. */
+	isFresh(maxAgeMs = WeightReading.MAX_AGE_MS, now = Date.now()) {
+		return now - this._timestamp.getTime() <= maxAgeMs;
+	}
+
 	/** Human-readable form: "~1.234 kg" (unstable) or "1.234 kg" (stable). */
 	toString() {
 		const prefix = this._stable ? "" : "~";

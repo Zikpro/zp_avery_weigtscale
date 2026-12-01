@@ -7,8 +7,9 @@
  * UX flow (supermarket style):
  *   1. Staff places product on scale.
  *   2. Scale widget shows live weight (continuous polling).
- *   3. Staff clicks item in POSNext → Edit Item Details dialog opens.
- *   4. Weight auto-fills into the Quantity field immediately.
+ *   3. Staff clicks a weighed item in POSNext → its quantity dialog opens.
+ *   4. Weight auto-fills into the quantity input POSNext marked with
+ *      data-scale-target="qty" — only that input, and only with a fresh reading.
  *   5. Staff clicks "Update Item" → done.
  *
  * No manual "Apply Weight" click required.
@@ -130,12 +131,16 @@ class POSScaleWidget {
 
 	_bindScaleEvents() {
 		window.addEventListener("scale:connected", () => {
+			// A reconnect never revives an old reading (P0-6)
+			this._lastReading = null;
+			this._applyBtn.disabled = true;
 			this._setStatus("connected");
 			this._connectBtn.textContent = "Disconnect";
 			this._connectBtn.classList.replace("scale-btn--secondary", "scale-btn--danger");
 		});
 
 		window.addEventListener("scale:disconnected", () => {
+			this._lastReading = null;
 			this._setStatus("disconnected");
 			this._weightEl.textContent = "— kg";
 			this._weightEl.className   = "scale-weight";
@@ -156,7 +161,16 @@ class POSScaleWidget {
 
 		window.addEventListener("scale:error", (event) => {
 			const err = event.detail;
-			this._weightEl.textContent = err.code || "Error";
+			// The last weight can no longer be trusted (P0-6)
+			this._lastReading = null;
+			this._applyBtn.disabled = true;
+			// A poll cancelled by a deliberate disconnect is not an error to show
+			if (err.code === "CONNECTION_LOST" && !this._service?.isConnected) {
+				this._weightEl.textContent = "— kg";
+				this._weightEl.className   = "scale-weight";
+				return;
+			}
+			this._weightEl.textContent = err.code === "READ_TIMEOUT" ? "No reading" : (err.code || "Error");
 			this._weightEl.className   = "scale-weight scale-weight--error";
 		});
 	}
@@ -171,7 +185,7 @@ class POSScaleWidget {
 		});
 
 		this._applyBtn.addEventListener("click", () => {
-			if (this._lastReading?.isValid()) {
+			if (this._hasFreshReading()) {
 				this._applyWeight(this._lastReading);
 			}
 		});
@@ -211,8 +225,20 @@ class POSScaleWidget {
 		});
 	}
 
+	/**
+	 * A reading that may be charged: from a connected scale, stable, above zero and
+	 * taken within WeightReading.MAX_AGE_MS (P0-6). Anything else is not used.
+	 */
+	_hasFreshReading() {
+		return Boolean(
+			this._service?.isConnected &&
+			this._lastReading?.isValid() &&
+			this._lastReading.isFresh()
+		);
+	}
+
 	_onDialogOpened(dialog) {
-		if (!this._lastReading?.isValid()) return;
+		if (!this._hasFreshReading()) return;
 
 		const qtyInput = POSScaleWidget._findQtyInput(dialog);
 		if (!qtyInput) return;
@@ -281,7 +307,7 @@ class POSScaleWidget {
 			// Flash message in widget
 			const prev      = this._weightEl.textContent;
 			const prevClass = this._weightEl.className;
-			this._weightEl.textContent = "Open item to apply";
+			this._weightEl.textContent = "Open a weighed item";
 			this._weightEl.className   = "scale-weight scale-weight--error";
 			setTimeout(() => {
 				this._weightEl.textContent = prev;
@@ -299,13 +325,15 @@ class POSScaleWidget {
 	// =========================================================================
 
 	/**
-	 * Find the quantity input inside a dialog.
-	 * The EditItemDialog quantity input has inputmode="decimal" and is the
-	 * first such input — rate and discount inputs come after it.
+	 * Find the input the till marked for the weight (P0-5).
+	 *
+	 * POSNext sets data-scale-target="qty" only on the quantity input of an item sold
+	 * in a weighed unit (UOM "Weighed on scale"). There is deliberately no fallback:
+	 * "the first number input" used to be Rate, Discount or a payment amount in other
+	 * dialogs, so with no marked input nothing is filled.
 	 */
 	static _findQtyInput(container) {
-		return container.querySelector('input[inputmode="decimal"][type="number"]')
-			|| container.querySelector('input[type="number"]');
+		return container.querySelector('input[data-scale-target="qty"]');
 	}
 
 	/**

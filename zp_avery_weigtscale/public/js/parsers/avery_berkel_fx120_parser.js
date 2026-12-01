@@ -85,19 +85,29 @@ class AveryBerkelFX120Parser extends IWeightParser {
 		const status = rawData[start + 1];
 		const stable = (status & AveryBerkelFX120Parser.STABLE_BIT) !== 0;
 
+		// A frame is only trusted when it is complete and every weight byte is a digit
+		// (P0-6): parseInt() alone accepted "002?4" as 2 g. ETX must close the frame.
+		if (rawData[start + 8] !== 0x03) {
+			throw new ScaleError(
+				ScaleErrorCode.PARSE_ERROR,
+				`AveryBerkelFX120Parser: frame not closed by ETX (hex=${AveryBerkelFX120Parser._toHex(rawData)})`
+			);
+		}
+
 		let digits = "";
 		for (let i = start + 2; i <= start + 6; i++) {
-			digits += String.fromCharCode(rawData[i]);
+			const byte = rawData[i];
+			if (byte < 0x30 || byte > 0x39) {
+				throw new ScaleError(
+					ScaleErrorCode.PARSE_ERROR,
+					`AveryBerkelFX120Parser: non-digit weight byte 0x${byte.toString(16)} ` +
+					`(hex=${AveryBerkelFX120Parser._toHex(rawData)})`
+				);
+			}
+			digits += String.fromCharCode(byte);
 		}
 
 		const grams = parseInt(digits, 10);
-
-		if (!isFinite(grams)) {
-			throw new ScaleError(
-				ScaleErrorCode.PARSE_ERROR,
-				`AveryBerkelFX120Parser: non-numeric weight digits "${digits}"`
-			);
-		}
 
 		const value = grams / 1000; // grams -> kg
 

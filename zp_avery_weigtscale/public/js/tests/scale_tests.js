@@ -618,4 +618,91 @@ T("H. An unsettled platform during polling still reaches the cashier", async (A)
 	}
 });
 
+// ---------------------------------------------------------------------------
+// P0-5 / P0-6: only fresh readings, only complete frames, only the marked input
+// ---------------------------------------------------------------------------
+
+T("WeightReading.isFresh() — a reading within MAX_AGE_MS is fresh", async (A) => {
+	const now = Date.now();
+	const r = new WeightReading({ value: 0.5, timestamp: new Date(now - 500) });
+	A.ok(r.isFresh(WeightReading.MAX_AGE_MS, now), "500 ms old is fresh");
+});
+
+T("WeightReading.isFresh() — an old reading is stale", async (A) => {
+	const now = Date.now();
+	const r = new WeightReading({ value: 0.5, timestamp: new Date(now - WeightReading.MAX_AGE_MS - 1) });
+	A.notOk(r.isFresh(WeightReading.MAX_AGE_MS, now), "older than MAX_AGE_MS is stale");
+});
+
+T("AveryBerkelFX120Parser rejects a non-digit weight byte", async (A) => {
+	const parser = new AveryBerkelFX120Parser();
+	// "002?6": parseInt used to read this as 2 g
+	A.throws(
+		() => parser.parse(new Uint8Array([0x02, 0x29, 0x30, 0x30, 0x32, 0x3F, 0x36, 0x1F, 0x03])),
+		ScaleErrorCode.PARSE_ERROR,
+		"a garbled digit is refused"
+	);
+});
+
+T("AveryBerkelFX120Parser rejects a frame not closed by ETX", async (A) => {
+	const parser = new AveryBerkelFX120Parser();
+	A.throws(
+		() => parser.parse(new Uint8Array([0x02, 0x29, 0x30, 0x30, 0x32, 0x32, 0x36, 0x1F, 0x00])),
+		ScaleErrorCode.PARSE_ERROR,
+		"an incomplete frame is refused"
+	);
+});
+
+T("I. A scale that stops answering emits scale:error once (two missed polls)", async (A) => {
+	const { port, service } = await fxSetup({ weight: 1250 });
+	const errors = [];
+	const onError = (e) => errors.push(e.detail.code);
+	window.addEventListener("scale:error", onError);
+	const silence = setInterval(() => port.dropNextAck(), 5); // every ACK is dropped
+
+	try {
+		service.startPolling();
+		// Count only READ_TIMEOUT: a poll cancelled by an earlier test can still
+		// report CONNECTION_LOST late, and is not what this test is about.
+		const timeouts = () => errors.filter((code) => code === ScaleErrorCode.READ_TIMEOUT).length;
+		const got = await fxWaitUntil(() => timeouts() > 0, 5000);
+		await fxDelay(400); // more misses must not repeat the error
+		A.ok(got, "scale:error READ_TIMEOUT was emitted when the scale stopped answering");
+		A.equal(timeouts(), 1, "it is emitted once per silence, not on every miss");
+	} finally {
+		clearInterval(silence);
+		service.stopPolling();
+		window.removeEventListener("scale:error", onError);
+		await service.disconnect();
+	}
+});
+
+T("POSScaleWidget fills only the input marked data-scale-target=\"qty\"", async (A) => {
+	const selectors = [];
+	const container = { querySelector: (sel) => { selectors.push(sel); return null; } };
+	A.equal(POSScaleWidget._findQtyInput(container), null, "no marked input -> nothing is filled");
+	A.equal(selectors.length, 1, "no fallback to the first number input");
+	A.equal(selectors[0], 'input[data-scale-target="qty"]', "only the marked input is looked for");
+});
+
+T("POSScaleWidget uses a reading only when connected, valid and fresh", async (A) => {
+	const widget = Object.create(POSScaleWidget.prototype);
+	const fresh = new WeightReading({ value: 0.5, stable: true });
+	const old = new WeightReading({ value: 0.5, stable: true, timestamp: new Date(Date.now() - 60000) });
+
+	widget._service = { isConnected: true };
+	widget._lastReading = fresh;
+	A.ok(widget._hasFreshReading(), "connected + stable + fresh");
+
+	widget._lastReading = old;
+	A.notOk(widget._hasFreshReading(), "a stale reading is not used");
+
+	widget._lastReading = new WeightReading({ value: 0.5, stable: false });
+	A.notOk(widget._hasFreshReading(), "an unstable reading is not used");
+
+	widget._lastReading = fresh;
+	widget._service = { isConnected: false };
+	A.notOk(widget._hasFreshReading(), "nothing is used when disconnected");
+});
+
 window.ScaleTestSuite = ScaleTestSuite;
