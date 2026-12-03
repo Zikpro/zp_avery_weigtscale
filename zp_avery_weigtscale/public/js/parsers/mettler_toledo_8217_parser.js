@@ -43,9 +43,10 @@ class MettlerToledo8217Parser extends IWeightParser {
 		const stable = stabilityByte === 0x20;
 
 		const text = MettlerToledo8217Parser._bytesToString(rawData);
-		const raw  = text.trim();
+		// Strip control bytes only: the leading space/"?" is the stability flag (P1-4)
+		const raw  = text.replace(/[\x00-\x1f]/g, "").trimEnd();
 
-		const match = raw.match(/^[? ][+-]?(\d+\.\d+)\s+(\w+)$/);
+		const match = raw.match(/^[? ]([+-]?\d+\.\d+)\s+(\w+)$/);
 
 		if (!match) {
 			throw new ScaleError(

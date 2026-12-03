@@ -63,6 +63,22 @@ class WeightReading {
 		};
 	}
 
+	/** Kilograms per unit the scales report (P1-4). */
+	static KG_PER_UNIT = { kg: 1, g: 0.001, lb: 0.45359237, oz: 0.028349523125 };
+
+	/** The same reading in kg; an unknown unit is refused rather than misread. */
+	static inKg(reading) {
+		const factor = WeightReading.KG_PER_UNIT[String(reading.unit).toLowerCase()];
+		if (!factor) {
+			throw new ScaleError(ScaleErrorCode.PARSE_ERROR, `Unknown weight unit "${reading.unit}"`);
+		}
+		if (factor === 1) return reading;
+		return new WeightReading({
+			value: Math.round(reading.value * factor * 1e6) / 1e6, unit: "kg",
+			stable: reading.stable, raw: reading.raw, timestamp: reading.timestamp,
+		});
+	}
+
 	/** Convenience factory — a zero reading used as a safe default. */
 	static zero(unit = "kg") {
 		return new WeightReading({ value: 0, unit, stable: true, raw: "0" });

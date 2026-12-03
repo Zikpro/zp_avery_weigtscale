@@ -349,6 +349,41 @@ T("ParserRegistry.list() includes all registered parsers", async (A) => {
 	A.ok(ids.includes("generic_rs232"),         "generic registered");
 });
 
+// ─── P1-4: unknown model, Mettler frames, units ─────────────────────────────
+
+T("An unknown scale model is refused, not run with the generic parser", async (A) => {
+	A.equal(ParserRegistry.find("Avery FX-120"), null, "find() does not fall back");
+	const realFetch = window.fetch;
+	window.fetch = async () => ({ ok: true, json: async () => ({ data: { enabled: 1, scale_model: "Avery FX-120" } }) });
+	try {
+		await A.throwsAsync(() => WeightService.fromSettings(), ScaleErrorCode.INVALID_CONFIG, "unknown model");
+	} finally {
+		window.fetch = realFetch;
+	}
+});
+
+T("Mettler 8217 parses stable and negative frames", async (A) => {
+	const parser = new MettlerToledo8217Parser();
+	const frame = (text) => new TextEncoder().encode(`\x02${text}\r`);
+	const stable = parser.parse(frame(" +001.234 kg"));
+	A.equal(stable.value, 1.234, "stable value");
+	A.equal(stable.stable, true, "space = stable");
+	A.equal(parser.parse(frame(" -001.234 kg")).value, -1.234, "negative value");
+	A.equal(parser.parse(frame("?+001.234 kg")).stable, false, "? = unstable");
+});
+
+T("Readings are converted to kg; an unknown unit is refused", async (A) => {
+	A.equal(WeightReading.inKg(new WeightReading({ value: 1234, unit: "g" })).value, 1.234, "g");
+	A.equal(WeightReading.inKg(new WeightReading({ value: 2, unit: "lb" })).value, 0.907185, "lb");
+	A.equal(WeightReading.inKg(new WeightReading({ value: 1, unit: "g" })).unit, "kg", "unit becomes kg");
+	A.throws(() => WeightReading.inKg(new WeightReading({ value: 1, unit: "st" })), ScaleErrorCode.PARSE_ERROR, "unknown unit");
+});
+
+T("getWeight() returns kg when the scale reports grams", async (A) => {
+	const service = new WeightService({ ...FX_CONFIG, unit: "g", debug_weight: 1234, stable_weight_only: 0 }, null, true);
+	A.equal((await service.getWeight()).unit, "kg", "grams converted to kg");
+});
+
 // ─── ScaleSimulator ──────────────────────────────────────────────────────────
 
 T("ScaleSimulator eventually returns a stable reading", async (A) => {
@@ -703,6 +738,58 @@ T("POSScaleWidget uses a reading only when connected, valid and fresh", async (A
 	widget._lastReading = fresh;
 	widget._service = { isConnected: false };
 	A.notOk(widget._hasFreshReading(), "nothing is used when disconnected");
+});
+
+// ─── P1-5: serial read errors ───────────────────────────────────────────────
+
+/** FakeFX120Port that, like a real port, refuses open() while already open. */
+class SpecFX120Port extends FakeFX120Port {
+	async open(o) {
+		if (this.isOpen) throw new DOMException("The port is already open.", "InvalidStateError");
+		await super.open(o);
+		this.isOpen = true;
+	}
+	async close() { this.isOpen = false; await super.close(); }
+	/** Error the stream; a non-fatal error leaves the port open with a new readable. */
+	readError(name) {
+		this._controller.error(new DOMException(name, name));
+		if (name === "NetworkError") { this.readable = null; return; }
+		const writable = this.writable;
+		this._createStreams();
+		this.writable = writable;
+	}
+}
+
+T("A framing error does not disconnect the scale", async (A) => {
+	const port = new SpecFX120Port({ weight: 500 });
+	installFakeSerial(port);
+	const service = new WeightService(FX_CONFIG, ParserRegistry.resolve(FX_CONFIG.scale_model), false);
+	await service.connect();
+	try {
+		port.readError("FramingError");
+		await fxDelay(50);
+		A.ok(service.isConnected, "still connected");
+		A.equal((await service.getWeight()).value, 0.5, "still reading");
+	} finally {
+		await service.disconnect();
+	}
+});
+
+T("After a fatal read error the port is closed so Connect works again", async (A) => {
+	const port = new SpecFX120Port({ weight: 500 });
+	installFakeSerial(port);
+	const first = new WeightService(FX_CONFIG, ParserRegistry.resolve(FX_CONFIG.scale_model), false);
+	await first.connect();
+	port.readError("NetworkError");
+	await fxDelay(50);
+	A.notOk(port.isOpen, "port was closed");
+	const second = new WeightService(FX_CONFIG, ParserRegistry.resolve(FX_CONFIG.scale_model), false);
+	await second.connect();
+	try {
+		A.equal((await second.getWeight()).value, 0.5, "reconnected and reading");
+	} finally {
+		await second.disconnect();
+	}
 });
 
 window.ScaleTestSuite = ScaleTestSuite;

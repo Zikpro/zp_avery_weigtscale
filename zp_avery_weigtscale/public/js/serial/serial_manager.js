@@ -197,7 +197,8 @@ class SerialManager {
 
 	_startReadLoop() {
 		this._readLoopActive = true;
-		this._reader = this._port.readable.getReader();
+		this._stream = this._port.readable;
+		this._reader = this._stream.getReader();
 		this._runReadLoop();
 	}
 
@@ -206,8 +207,8 @@ class SerialManager {
 	 * or the port closes. Always releases the reader lock on exit.
 	 */
 	async _runReadLoop() {
-		try {
-			while (this._readLoopActive) {
+		while (this._readLoopActive) {
+			try {
 				const { value, done } = await this._reader.read();
 
 				if (done) break;
@@ -215,16 +216,33 @@ class SerialManager {
 				if (value instanceof Uint8Array && value.length > 0 && this._onDataCallback) {
 					this._onDataCallback(value);
 				}
-			}
-		} catch (err) {
-			if (this._readLoopActive) {
-				// Unexpected error — not a clean disconnect()
+			} catch (err) {
+				if (!this._readLoopActive) break; // clean disconnect()
+
+				// Non-fatal (framing/parity/overrun/break): the port stays open and offers a
+				// new stream, so keep reading instead of disconnecting (P1-5).
+				const stream = this._port?.readable;
+				if (SerialManager.NON_FATAL_READ_ERRORS.includes(err?.name) && stream && stream !== this._stream) {
+					try { this._reader.releaseLock(); } catch {}
+					this._stream = stream;
+					this._reader = stream.getReader();
+					continue;
+				}
+
+				// Fatal: close the port before dropping it, or the next connect() finds it
+				// still open ("The port is already open") until the page reloads (P1-5).
+				const port = this._port;
+				await this._releaseReader();
+				try { await port?.close(); } catch {}
 				this._handleUnexpectedDisconnect(err);
+				return;
 			}
-		} finally {
-			await this._releaseReader();
 		}
+		await this._releaseReader();
 	}
+
+	/** Web Serial read errors after which the port stays open (spec: non-fatal). */
+	static NON_FATAL_READ_ERRORS = ["BreakError", "BufferOverrunError", "FramingError", "ParityError"];
 
 	// =========================================================================
 	// Private — teardown helpers

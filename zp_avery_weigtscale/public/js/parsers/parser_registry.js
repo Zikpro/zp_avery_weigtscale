@@ -52,10 +52,19 @@ class ParserRegistry {
 	 * @returns {IWeightParser}
 	 */
 	static resolve(protocolIdentifier) {
-		if (!protocolIdentifier) {
-			console.warn("ParserRegistry: no protocol specified, falling back to GenericRS232Parser");
-			return new GenericRS232Parser();
-		}
+		const parser = ParserRegistry.find(protocolIdentifier);
+		if (parser) return parser;
+		console.warn(
+			`ParserRegistry: no parser found for "${protocolIdentifier}", ` +
+			`falling back to GenericRS232Parser. ` +
+			`Registered protocols: ${ParserRegistry.list().join(", ")}`
+		);
+		return new GenericRS232Parser();
+	}
+
+	/** The parser for a protocol id/name (same matching as resolve), or null. */
+	static find(protocolIdentifier) {
+		if (!protocolIdentifier) return null;
 
 		const id = String(protocolIdentifier).trim();
 
@@ -82,13 +91,7 @@ class ParserRegistry {
 			}
 		}
 
-		// 4. Fallback
-		console.warn(
-			`ParserRegistry: no parser found for "${id}", ` +
-			`falling back to GenericRS232Parser. ` +
-			`Registered protocols: ${ParserRegistry.list().join(", ")}`
-		);
-		return new GenericRS232Parser();
+		return null;
 	}
 
 	/**

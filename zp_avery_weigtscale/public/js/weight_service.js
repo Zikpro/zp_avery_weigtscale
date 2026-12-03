@@ -139,7 +139,14 @@ class WeightService {
 		}
 
 		const debugMode = Boolean(config.debug_mode);
-		const parser = ParserRegistry.resolve(config.scale_model);
+		// An unknown model must not fall back silently to a parser that never reads (P1-4)
+		const parser = ParserRegistry.find(config.scale_model);
+		if (!parser) {
+			throw new ScaleError(
+				ScaleErrorCode.INVALID_CONFIG,
+				`Unknown scale model "${config.scale_model}". Choose one of: ${ParserRegistry.list().join(", ")}.`
+			);
+		}
 
 		return new WeightService(config, parser, debugMode);
 	}
@@ -213,9 +220,11 @@ class WeightService {
 		}
 
 		// Single poll function — same stable_weight_only logic for debug and live.
-		const singlePoll = this._debugMode
+		// Every reading leaves here in kg, whatever unit the scale reports (P1-4)
+		const poll = this._debugMode
 			? () => this._simulator.getWeight()
 			: () => this._pollOnce();
+		const singlePoll = async () => WeightReading.inKg(await poll());
 
 		const stableOnly = Boolean(this._config.stable_weight_only);
 
