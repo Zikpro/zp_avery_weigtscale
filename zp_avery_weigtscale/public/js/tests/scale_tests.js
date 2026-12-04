@@ -742,26 +742,28 @@ T("POSScaleWidget uses a reading only when connected, valid and fresh", async (A
 
 // ─── P1-5: serial read errors ───────────────────────────────────────────────
 
-/** FakeFX120Port that, like a real port, refuses open() while already open. */
-class SpecFX120Port extends FakeFX120Port {
-	async open(o) {
-		if (this.isOpen) throw new DOMException("The port is already open.", "InvalidStateError");
-		await super.open(o);
-		this.isOpen = true;
-	}
-	async close() { this.isOpen = false; await super.close(); }
-	/** Error the stream; a non-fatal error leaves the port open with a new readable. */
-	readError(name) {
-		this._controller.error(new DOMException(name, name));
-		if (name === "NetworkError") { this.readable = null; return; }
-		const writable = this.writable;
-		this._createStreams();
-		this.writable = writable;
-	}
+/** A FakeFX120Port that, like a real port, refuses open() while already open. Built on use: fx120_mock_port.js loads only in the test harness. */
+function specFX120Port(opts) {
+	return new (class extends FakeFX120Port {
+		async open(o) {
+			if (this.isOpen) throw new DOMException("The port is already open.", "InvalidStateError");
+			await super.open(o);
+			this.isOpen = true;
+		}
+		async close() { this.isOpen = false; await super.close(); }
+		/** Error the stream; a non-fatal error leaves the port open with a new readable. */
+		readError(name) {
+			this._controller.error(new DOMException(name, name));
+			if (name === "NetworkError") { this.readable = null; return; }
+			const writable = this.writable;
+			this._createStreams();
+			this.writable = writable;
+		}
+	})(opts);
 }
 
 T("A framing error does not disconnect the scale", async (A) => {
-	const port = new SpecFX120Port({ weight: 500 });
+	const port = specFX120Port({ weight: 500 });
 	installFakeSerial(port);
 	const service = new WeightService(FX_CONFIG, ParserRegistry.resolve(FX_CONFIG.scale_model), false);
 	await service.connect();
@@ -776,7 +778,7 @@ T("A framing error does not disconnect the scale", async (A) => {
 });
 
 T("After a fatal read error the port is closed so Connect works again", async (A) => {
-	const port = new SpecFX120Port({ weight: 500 });
+	const port = specFX120Port({ weight: 500 });
 	installFakeSerial(port);
 	const first = new WeightService(FX_CONFIG, ParserRegistry.resolve(FX_CONFIG.scale_model), false);
 	await first.connect();
