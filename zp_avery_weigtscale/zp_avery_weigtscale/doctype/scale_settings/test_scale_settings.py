@@ -1,4 +1,4 @@
-# Copyright (c) 2026, Zikpro Ltd. and Contributors
+# Copyright (c) 2026, ZIKPRO LTD and contributors
 # See license.txt
 
 # import frappe

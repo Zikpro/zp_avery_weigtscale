@@ -1,6 +1,6 @@
 app_name = "zp_avery_weigtscale"
 app_title = "Zp Avery Weigtscale"
-app_publisher = "Zikpro Ltd."
+app_publisher = "ZIKPRO LTD"
 app_description = "Avery Berkel FX120 Weight scale integration with POSNext"
 app_email = "seemab@zikpro.com"
 app_license = "mit"
