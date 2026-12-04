@@ -170,7 +170,8 @@ class POSScaleWidget {
 				this._weightEl.className   = "scale-weight";
 				return;
 			}
-			this._weightEl.textContent = err.code === "READ_TIMEOUT" ? "No reading" : (err.code || "Error");
+			this._weightEl.textContent = POSScaleWidget.message(err);
+			this._weightEl.title       = err.code || "";
 			this._weightEl.className   = "scale-weight scale-weight--error";
 		});
 	}
@@ -262,7 +263,8 @@ class POSScaleWidget {
 		} catch (err) {
 			this._setStatus("error");
 			console.error("[ScaleWidget]", err.toString());
-			this._weightEl.textContent = err.message;
+			this._weightEl.textContent = POSScaleWidget.message(err);
+			this._weightEl.title       = err.code || "";
 			this._weightEl.className   = "scale-weight scale-weight--error";
 		} finally {
 			this._connectBtn.disabled = false;
@@ -332,6 +334,25 @@ class POSScaleWidget {
 	 * "the first number input" used to be Rate, Discount or a payment amount in other
 	 * dialogs, so with no marked input nothing is filled.
 	 */
+	/** What the cashier reads for a scale error; the raw code stays in the console (P2 #12). */
+	static MESSAGES = {
+		READ_TIMEOUT      : "No reading",
+		PARSE_ERROR       : "Unreadable weight — check the scale",
+		UNSTABLE_WEIGHT   : "Weight not steady",
+		CONNECTION_LOST   : "Scale disconnected — press Connect",
+		CONNECTION_FAILED : "Scale disconnected — press Connect",
+		WRITE_FAILED      : "Scale disconnected — press Connect",
+		PORT_NOT_SELECTED : "No scale selected — press Connect",
+		PORT_ACCESS_DENIED: "Scale port in use or blocked",
+		PORT_ALREADY_OPEN : "Scale already connected",
+		NO_PARSER_FOUND   : "Check the scale model in Scale Settings",
+		INVALID_CONFIG    : "Check Scale Settings",
+	};
+
+	static message(err) {
+		return POSScaleWidget.MESSAGES[err?.code] || err?.message || "Scale error";
+	}
+
 	static _findQtyInput(container) {
 		return container.querySelector('input[data-scale-target="qty"]');
 	}

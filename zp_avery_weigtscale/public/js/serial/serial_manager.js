@@ -83,7 +83,9 @@ class SerialManager {
 		console.log(`[Scale CONNECT] getPorts() returned ${ports.length} remembered port(s)`);
 
 		try {
-			this._port = ports.length > 0 ? ports[0] : await navigator.serial.requestPort();
+			// With several remembered ports, reuse the one picked last time or ask (P2 #12).
+			this._port = SerialManager._rememberedPort(ports) || await navigator.serial.requestPort();
+			SerialManager._remember(this._port);
 			console.log(`[Scale CONNECT] port selected — readable.locked=${this._port.readable?.locked} writable.locked=${this._port.writable?.locked}`);
 		} catch (err) {
 			// User dismissed the port picker
@@ -319,6 +321,26 @@ class SerialManager {
 	// =========================================================================
 	// Private — static helpers
 	// =========================================================================
+
+	static PORT_KEY = "zp_scale_port";
+
+	/** USB vendor:product id of a port, or null for ports that have none. */
+	static _portId(port) {
+		const info = port?.getInfo?.() || {};
+		return info.usbVendorId != null ? `${info.usbVendorId}:${info.usbProductId}` : null;
+	}
+
+	static _rememberedPort(ports) {
+		if (ports.length === 1) return ports[0];
+		let id = null;
+		try { id = localStorage.getItem(SerialManager.PORT_KEY); } catch {}
+		return (id && ports.find((p) => SerialManager._portId(p) === id)) || null;
+	}
+
+	static _remember(port) {
+		const id = SerialManager._portId(port);
+		try { if (id) localStorage.setItem(SerialManager.PORT_KEY, id); } catch {}
+	}
 
 	static _assertWebSerialSupport() {
 		if (!("serial" in navigator)) {

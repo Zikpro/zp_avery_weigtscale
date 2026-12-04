@@ -214,6 +214,8 @@ class FakeSerial extends EventTarget {
  * is invoked (it does not need to run before serial_manager.js/weight_service.js
  * are merely loaded/parsed — only before .connect() actually executes).
  */
+
+
 function installFakeSerial(port) {
 	Object.defineProperty(navigator, "serial", {
 		configurable: true,
