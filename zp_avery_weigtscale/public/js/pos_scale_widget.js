@@ -27,6 +27,7 @@ class POSScaleWidget {
 
 	constructor() {
 		this._service      = null;
+		this._connecting   = false;
 		this._lastReading  = null;
 		this._el           = null;
 		this._weightEl     = null;
@@ -253,6 +254,9 @@ class POSScaleWidget {
 	// =========================================================================
 
 	async _doConnect() {
+		// One service at a time: auto-connect and a Connect click can both get here (P2 #12)
+		if (this._connecting || this._service?.isConnected) return;
+		this._connecting = true;
 		this._setStatus("connecting");
 		this._connectBtn.disabled = true;
 
@@ -267,6 +271,7 @@ class POSScaleWidget {
 			this._weightEl.title       = err.code || "";
 			this._weightEl.className   = "scale-weight scale-weight--error";
 		} finally {
+			this._connecting = false;
 			this._connectBtn.disabled = false;
 		}
 	}
